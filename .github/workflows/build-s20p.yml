@@ -46,6 +46,18 @@ jobs:
           ./scripts/feeds install -a
           ./scripts/feeds update -i
 
+      - name: Patch feeds for build fixes
+        run: |
+          # libxcrypt (build dep of shadow-utils, pulled by quickstart):
+          # its upstream configure defaults to -Werror, which turns the
+          # -Wformat-nonliteral warning from musl fortify headers
+          # (-D_FORTIFY_SOURCE=2) into a fatal error on GCC 13. Disable werror.
+          F=feeds/packages/libs/libxcrypt/Makefile
+          if ! grep -q -- '--disable-werror' "$F"; then
+            sed -i 's|^$(eval $(call BuildPackage,libxcrypt))|CONFIGURE_ARGS += --disable-werror\n$(eval $(call BuildPackage,libxcrypt))|' "$F"
+          fi
+          grep -n "disable-werror" "$F"
+
       - name: Load S20P closed-source config
         run: |
           cp defconfig/mt7986-s20p-mtwifi.config .config
