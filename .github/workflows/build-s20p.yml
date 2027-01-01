@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'defconfig/mt7986-s20p-mtwifi.config'
+      - 'feeds.conf.default'
       - '.github/workflows/build-s20p.yml'
 
 permissions:
