@@ -1,0 +1,99 @@
+name: Build S20P (mtwifi closed-source)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'defconfig/mt7986-s20p-mtwifi.config'
+      - '.github/workflows/build-s20p.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Free up runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/lib/node_modules \
+            /opt/microsoft /usr/local/share/chromium /opt/google 2>/dev/null || true
+          sudo apt-get -y purge '^dotnet-.*' '^llvm-.*' '^mysql-.*' '^php.*' '^libmono-.*' >/dev/null 2>&1 || true
+          sudo apt-get -y autoremove -qq >/dev/null 2>&1 || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libncurses-dev libssl-dev python3 python3-pip python3-setuptools \
+            rsync unzip zlib1g-dev file wget subversion device-tree-compiler mkisofs \
+            upx-ucl lld libelf-dev ecj fastjar zip
+
+      - name: Update & install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          ./scripts/feeds update -i
+
+      - name: Load S20P closed-source config
+        run: |
+          cp defconfig/mt7986-s20p-mtwifi.config .config
+          make defconfig
+
+      - name: Show resolved config
+        run: |
+          grep -E 'TARGET_mediatek|supergateway|kmod-mt_wifi|MTK_WIFI_SKU|MTK_WIFI_ADIE|MTK_CHIP_MT7986|luci-app-mtwifi-cfg|kmod-warp|kmod-mediatek_hnat' .config || true
+
+      - name: Download sources
+        run: make -j$(nproc) download
+
+      - name: Build firmware
+        shell: bash
+        run: |
+          set -o pipefail
+          make -j$(nproc) V=s 2>&1 | tee build.log
+
+      - name: List firmware output
+        if: always()
+        run: ls -l bin/targets/mediatek/filogic/ 2>/dev/null || true
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Upload firmware (artifact)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: immortalwrt-s20p-mtwifi
+          path: |
+            bin/targets/mediatek/filogic/*s20p*
+          if-no-files-found: error
+
+      - name: Publish release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: s20p-build-${{ github.run_number }}
+          name: S20P closed-source build #${{ github.run_number }}
+          body: |
+            Auto-build of Super Gateway S20P (龙物 S20P)
+            Base: immortalwrt-mt798x-mtwifi @ openwrt-24.10-6.6
+            Wireless: MTK closed-source mt_wifi (WARP v2, HNAT)
+          files: bin/targets/mediatek/filogic/*s20p*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
